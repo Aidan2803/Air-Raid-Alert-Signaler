@@ -1,0 +1,7 @@
+city: "Київ"
+keywords:
+  - "Ціль"
+official_channels: []
+notifications:
+  provider: pushover
+  sound: siren

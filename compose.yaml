@@ -1,0 +1,11 @@
+services:
+  air-alerts:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TELEGRAM_SESSION: /data/telegram_session
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./telegram-session:/data
