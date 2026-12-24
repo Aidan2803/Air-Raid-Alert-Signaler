@@ -3,7 +3,7 @@ import contextlib
 import logging
 import os
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -148,6 +148,7 @@ async def forward_supplementary_messages(
                 return
             if not should_notify_supplementary(message, config.keywords):
                 continue
+            logger.info("Configured keyword matched message from %s", message.source)
             if not recent_messages.add_if_new(message):
                 continue
 
@@ -165,6 +166,7 @@ async def forward_supplementary_messages(
             )
             try:
                 await send_notification_with_retry(notifier, notification)
+                logger.info("Pushover notification sent for message from %s", message.source)
             except (PushoverError, aiohttp.ClientError, asyncio.TimeoutError) as error:
                 logger.error("Pushover delivery failed: %s", error)
     finally:

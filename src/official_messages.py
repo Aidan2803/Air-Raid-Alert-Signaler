@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -6,6 +7,8 @@ from pathlib import Path
 from typing import AsyncGenerator, Callable, Protocol
 
 from telethon import TelegramClient, events
+
+logger = logging.getLogger(__name__)
 
 
 class OfficialMessageType(str, Enum):
@@ -70,6 +73,7 @@ class TelethonMessageSource:
                 if username
                 else getattr(chat, "title", None) or str(event.chat_id)
             )
+            logger.info("Received Telegram message from %s", source)
             timestamp = event.message.date
             if timestamp.tzinfo is None:
                 timestamp = timestamp.replace(tzinfo=timezone.utc)
@@ -96,7 +100,7 @@ class TelethonMessageSource:
 
             self._client.add_event_handler(
                 handle_message,
-                events.NewMessage(chats=channels, incoming=True),
+                events.NewMessage(chats=channels),
             )
             handler_registered = True
             if self._on_connected is not None:
@@ -117,6 +121,7 @@ class TelethonMessageSource:
             if handler_registered:
                 self._client.remove_event_handler(handle_message)
             await self._client.disconnect()
+            logger.info("Disconnected from Telegram")
 
 
 def create_telegram_client(

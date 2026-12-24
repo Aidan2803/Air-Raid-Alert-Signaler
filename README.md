@@ -7,6 +7,8 @@ alert state.
 
 ## Setup
 
+### Native local setup on Windows
+
 1. Install Python 3.12 or later and create a virtual environment.
 2. Install the project and test dependencies:
 
@@ -14,49 +16,148 @@ alert state.
    py -m pip install -e ".[test]"
    ```
 
-3. Copy `config.example.yaml` to `config.yaml`. Add or remove authorized
-   official channel handles under `official_channels`; no source changes are
-   needed when the list changes. The example deliberately leaves this list
-   empty.
-4. Copy `.env.example` to `.env` and set your Pushover user key, application
-   token, Telegram API ID, and Telegram API hash. Do not commit `.env` or
-   Telegram session files.
-5. Create an authorized Telethon session for the Telegram account that is
-   permitted to read those channels. For a local Python environment, run:
+3. Copy `config.example.yaml` to `config.yaml`.
+4. Copy `.env.example` to `.env` and set the Pushover and Telegram values.
 
-   ```powershell
-   py -c "import os; from telethon.sync import TelegramClient; client = TelegramClient(os.getenv('TELEGRAM_SESSION', 'telegram_session'), int(os.environ['TELEGRAM_API_ID']), os.environ['TELEGRAM_API_HASH']); client.start(); client.disconnect()"
+### Native local setup on Linux
+
+Use Python 3.12 or newer. Ubuntu 22.04 may provide an older Python as
+`python3.10` or `python3.11`; Docker is an alternative if Python 3.12 cannot be
+installed on the host.
+
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e ".[test]"
+cp config.example.yaml config.yaml
+cp .env.example .env
+chmod 600 .env
+```
+
+Edit `config.yaml` and add only authorized official channel handles under
+`official_channels`. The example deliberately leaves this list empty.
+
+Put the Pushover and Telegram credentials in `.env`:
+
+```dotenv
+PUSHOVER_USER_KEY=your-pushover-user-key
+PUSHOVER_API_TOKEN=your-pushover-application-token
+TELEGRAM_API_ID=your-api-id
+TELEGRAM_API_HASH=your-api-hash
+TELEGRAM_SESSION=telegram_session
+```
+
+Do not commit `.env` or Telegram session files.
+
+Local Python does not automatically load `.env`. Export it before running
+commands:
+
+```sh
+set -a
+source .env
+set +a
+```
+
+Send a Pushover notification independently of Telegram:
+
+```sh
+python -m main --config config.yaml test-notification
+```
+
+Create an authorized Telethon session for the Telegram account permitted to
+read the configured channels:
+
+```sh
+python -c "import os; from telethon.sync import TelegramClient; client = TelegramClient(os.getenv('TELEGRAM_SESSION', 'telegram_session'), int(os.environ['TELEGRAM_API_ID']), os.environ['TELEGRAM_API_HASH']); client.start(); client.disconnect()"
+```
+
+Complete Telegram's interactive login and any two-factor prompt. Protect the
+resulting `telegram_session.session` file, for example with
+`chmod 600 telegram_session.session`.
+
+Run the listener:
+
+```sh
+python -m main --config config.yaml
+```
+
+Stop it with `Ctrl+C`. An empty `official_channels` list makes the process wait
+without connecting to Telegram or requiring Telegram credentials.
+
+### Docker Compose local deployment
+
+Docker Compose is suitable for a persistent local deployment or a Linux VPS.
+Docker's Python 3.12 image means the host does not need Python 3.12.
+
+1. Copy the configuration and environment files:
+
+   ```sh
+   cp config.example.yaml config.yaml
+   cp .env.example .env
+   chmod 600 .env
+   nano config.yaml
+   nano .env
    ```
 
-   Complete Telegram's interactive login and any two-factor prompt. The
-   resulting session file is sensitive and must remain protected.
+2. Create and configure the persistent Telegram session directory:
 
-Set the environment variables in the shell before running locally. To send a
-test notification independently of Telegram:
+   ```sh
+   mkdir -p telegram-session
+   sudo chown 10001:10001 telegram-session
+   sudo chmod 700 telegram-session
+   ```
 
-```powershell
-py -m main --config config.yaml test-notification
+   The container runs as UID/GID 10001, so this directory must remain writable
+   by that user.
+
+3. Test Pushover without starting the listener:
+
+   ```sh
+   docker compose run --rm air-alerts air-alerts --config /app/config.yaml test-notification
+   ```
+
+4. If Pushover succeeds, create an authorized Telegram session in the mounted
+   directory:
+
+   ```sh
+   docker compose run --rm --entrypoint python air-alerts -c "import os; from telethon.sync import TelegramClient; client = TelegramClient('/data/telegram_session', int(os.environ['TELEGRAM_API_ID']), os.environ['TELEGRAM_API_HASH']); client.start(); client.disconnect()"
+   ```
+
+   Complete Telegram's interactive login and any two-factor prompt.
+
+5. Build and start the service:
+
+   ```sh
+   docker compose up --build -d
+   docker compose logs -f air-alerts
+   ```
+
+Compose uses the `unless-stopped` restart policy. It will therefore restart the
+container after a Docker daemon restart or an unexpected container exit.
+
+Useful operations:
+
+```sh
+docker compose restart air-alerts
+docker compose stop
+docker compose start
+docker compose logs -f air-alerts
+docker compose down
 ```
 
-Run the listener with:
+After changing `config.yaml`, restart the container:
 
-```powershell
-py -m main --config config.yaml
+```sh
+docker compose restart air-alerts
 ```
-
-With an empty channel list, the process waits without connecting to Telegram or
-requiring credentials. Add channels to `config.yaml` and restart the process
-when ready. Supplementary notifications are sent only when a configured
-keyword appears in an official message's text; matching is Unicode
-case-insensitive and literal.
 
 ## Docker Compose on a Linux VPS
 
-Copy `config.example.yaml` to `config.yaml` and `.env.example` to `.env`, then
-fill in the environment values and official channel handles. Create a
-`telegram-session` directory and make it writable by container UID 10001 (for
-example, `sudo chown 10001:10001 telegram-session`). Create the authorized
-session in the mounted directory:
+The Docker Compose steps in the previous section can also be used on a Linux
+VPS. Copy `config.example.yaml` to `config.yaml` and `.env.example` to `.env`,
+then fill in the environment values and official channel handles. Create the
+Telegram session with:
 
 ```sh
 docker compose run --rm --entrypoint python air-alerts -c "import os; from telethon.sync import TelegramClient; client = TelegramClient('/data/telegram_session', int(os.environ['TELEGRAM_API_ID']), os.environ['TELEGRAM_API_HASH']); client.start(); client.disconnect()"
@@ -66,11 +167,19 @@ Start the service:
 
 ```sh
 docker compose up --build -d
-docker compose logs -f
+docker compose logs -f air-alerts
 ```
 
-Compose uses the `unless-stopped` restart policy. Update channel handles in
-`config.yaml` and restart with `docker compose restart air-alerts`.
+Update channel handles in `config.yaml` and restart with
+`docker compose restart air-alerts`.
+
+## Running behavior
+
+With an empty channel list, the process waits without connecting to Telegram or
+requiring credentials. Add channels to `config.yaml` and restart the process
+when ready. Supplementary notifications are sent only when a configured keyword
+appears in an official message's text; matching is Unicode case-insensitive and
+literal.
 
 ## Scope and limitations
 
@@ -87,7 +196,13 @@ Compose uses the `unless-stopped` restart policy. Update channel handles in
 - Do not use this service to decide whether shelter is necessary. Follow
   official civil-protection guidance.
 
-Run the mocked test suite with:
+Run the mocked test suite:
+
+```sh
+python -m pytest
+```
+
+On Windows, the corresponding command is:
 
 ```powershell
 py -m pytest
