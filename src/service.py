@@ -21,8 +21,8 @@ from official_messages import (
     OfficialMessage,
     OfficialMessageSource,
     TelethonMessageSource,
+    classify_ballistic_message,
     create_telegram_client,
-    should_notify_supplementary,
 )
 
 logger = logging.getLogger(__name__)
@@ -146,18 +146,28 @@ async def forward_supplementary_messages(
                 return
             if message is None:
                 return
-            if not should_notify_supplementary(message, config.keywords):
+            classification = classify_ballistic_message(message.text)
+            if classification == "none":
                 continue
-            logger.info("Configured keyword matched message from %s", message.source)
+
             if not recent_messages.add_if_new(message):
                 continue
 
             timestamp = message.timestamp.astimezone(ZoneInfo("Europe/Kyiv"))
+            if classification == "dismiss":
+                title = f"Dismiss — {config.city}"
+                event = "Dismiss: Ballistic threat"
+                logger.info("Ballistic dismissal matched message from %s", message.source)
+            else:
+                title = f"Ballistic! — {config.city}"
+                event = "Ballistic!"
+                logger.info("Ballistic keyword matched message from %s", message.source)
+
             notification = Notification(
-                title=f"Civilian warning — {config.city}",
+                title=title,
                 message=(
                     f"City: {config.city}\n"
-                    "Event: Official civilian warning\n"
+                    f"Event: {event}\n"
                     f"Time: {timestamp.isoformat()}\n"
                     f"Source: {message.source}\n\n"
                     f"{message.text}"

@@ -10,6 +10,19 @@ from telethon import TelegramClient, events
 
 logger = logging.getLogger(__name__)
 
+BALLISTIC_KEYWORDS = (
+    "Балі",
+    "Балісика",
+    "Балистика",
+    "Баллистика",
+    "Ціль",
+    "Цель",
+)
+
+BALLISTIC_DISMISS_KEYWORDS = (
+    "відбій",
+)
+
 
 class OfficialMessageType(str, Enum):
     CIVILIAN_WARNING = "civilian_warning"
@@ -40,6 +53,15 @@ def should_notify_supplementary(
 
     text = message.text.casefold()
     return any(keyword.casefold() in text for keyword in keywords)
+
+
+def classify_ballistic_message(text: str) -> str:
+    normalized = text.casefold()
+    if any(keyword.casefold() in normalized for keyword in BALLISTIC_DISMISS_KEYWORDS):
+        return "dismiss"
+    if any(keyword.casefold() in normalized for keyword in BALLISTIC_KEYWORDS):
+        return "ballistic"
+    return "none"
 
 
 class TelethonMessageSource:

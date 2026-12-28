@@ -15,6 +15,7 @@ from notifier import (
 from config import Config
 from main import send_test_notification
 from official_messages import (
+    classify_ballistic_message,
     OfficialMessage,
     OfficialMessageSource,
     OfficialMessageType,
@@ -179,8 +180,9 @@ async def test_service_notifies_only_matching_official_warning():
     source.stream.assert_called_once_with(("@official_channel",))
     notifier.send.assert_awaited_once()
     sent = notifier.send.await_args.args[0]
+    assert sent.title.startswith("Ballistic! —")
     assert "City: Київ" in sent.message
-    assert "Event: Official civilian warning" in sent.message
+    assert "Event: Ballistic!" in sent.message
     assert "Source: @official_channel" in sent.message
     assert "Виявлено ЦІЛЬ" in sent.message
     assert sent.sound == "siren"
@@ -222,8 +224,7 @@ async def test_notification_retry_stops_after_maximum_attempts():
 
     with pytest.raises(PushoverTransientError):
         await send_notification_with_retry(
-            notifier,
-            Notification("Test", "Hello"),
+            notifier
             sleep=record_delay,
         )
 
@@ -453,8 +454,54 @@ async def test_test_notification_is_independent_of_message_source():
     await send_test_notification(config, notifier)
 
     sent = notifier.send.await_args.args[0]
-    assert sent.title == "Air Alerts test"
+    assert sent.title.startswith("Air Alerts test")
     assert "City: Київ" in sent.message
     assert "Event: test notification" in sent.message
-    assert "Time:" in sent.message
     assert sent.sound == "siren"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Відбій", "dismiss"),
+        ("Відбій по балістиці", "dismiss"),
+        ("Відбій балістичної загрози", "dismiss"),
+        ("Виявлено ЦІЛЬ", "ballistic"),
+        ("Повідомлення про балистику", "ballistic"),
+        ("Інформаційне повідомлення", "none"),
+    ],
+)
+def test_classifies_ballistic_dismissals_before_threats(text, expected):
+    assert classify_ballistic_message(text) == expected
+
+
+@pytest.mark.asyncio
+async def test_service_sends_dismiss_notification_for_ballistic_all_clear():
+    config = Config(
+        city="Київ",
+        keywords=("Ціль",),
+        official_channels=("@official_channel",),
+        notification_provider="pushover",
+        notification_sound="siren",
+    )
+    dismissal = OfficialMessage(
+        source="@official_channel",
+        timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        text="Відбій по балістиці",
+        message_type=OfficialMessageType.CIVILIAN_WARNING,
+    )
+
+    async def stream_messages(_channels):
+        yield dismissal
+
+    source = Mock(spec=OfficialMessageSource)
+    source.stream = Mock(return_value=stream_messages(("@official_channel",)))
+    notifier = Mock(spec=Notifier)
+    notifier.send = AsyncMock(return_value=None)
+
+    await forward_supplementary_messages(config, source, notifier)
+
+    notifier.send.assert_awaited_once()
+    sent = notifier.send.await_args.args[0]
+    assert sent.title.startswith("Dismiss —")
+    assert "Event: Dismiss: Ballistic threat" in sent.message

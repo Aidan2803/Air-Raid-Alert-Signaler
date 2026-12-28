@@ -1,6 +1,11 @@
 city: "Київ"
 keywords:
+  - "Балі"
+  - "Балісика"
+  - "Балистика"
+  - "Баллистика"
   - "Ціль"
+  - "Цель"
 official_channels: []
 notifications:
   provider: pushover
