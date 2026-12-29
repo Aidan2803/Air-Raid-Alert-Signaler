@@ -24,8 +24,10 @@ Provide `config.example.yaml`:
 
 ```yaml
 city: "Київ"
-keywords:
+keywords-red:
   - "Ціль"
+keywords-yellow:
+  - "Шахед"
 official_channels: []
 notifications:
   provider: pushover
@@ -42,8 +44,8 @@ notifications:
 
 ### 4.1 Continuous operation
 
-- Run continuously, without requiring an air-raid status API or API key.
-- Do not maintain an ACTIVE/INACTIVE alert state or gate notifications on that state.
+- Run continuously and poll alerts.in.ua to determine the configured city's
+  yellow or red alert level.
 - Forward official civil air-raid onset and all-clear messages independently of keyword matching when explicitly identified by the official source.
 - Never infer an all-clear from silence or missing messages.
 
@@ -51,7 +53,10 @@ notifications:
 
 - Receive published civilian safety messages from explicitly configured official Telegram channels using authorized access.
 - Preserve source attribution and the original message timestamp.
-- Regardless of official alert status, optionally send supplementary notifications for official civilian warning messages matching configured keywords.
+- Send `Shahed` notifications for `keywords-yellow` matches only while the
+  configured city has a yellow alert.
+- Send ballistic notifications for `keywords-red` matches regardless of the
+  current alert level.
 - Use case-insensitive Unicode matching. Treat keywords as literal text, not regular expressions.
 - Do not analyze unofficial target reports, estimate trajectories, or generate target-specific threat assessments.
 - Do not replay historical messages as new warnings after a restart.

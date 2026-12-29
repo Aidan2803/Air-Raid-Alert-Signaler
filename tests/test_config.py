@@ -7,7 +7,8 @@ def test_loads_valid_configuration(tmp_path):
     config_file = tmp_path / "config.yaml"
     config_file.write_text(
         'city: "Київ"\n'
-        'keywords: ["Ціль"]\n'
+        'keywords-red: ["Ціль"]\n'
+        'keywords-yellow: ["Шахед"]\n'
         'official_channels: ["@official_channel"]\n'
         "notifications:\n"
         "  provider: pushover\n"
@@ -17,7 +18,8 @@ def test_loads_valid_configuration(tmp_path):
 
     assert load_config(config_file) == Config(
         city="Київ",
-        keywords=("Ціль",),
+        keywords_red=("Ціль",),
+        keywords_yellow=("Шахед",),
         official_channels=("@official_channel",),
         notification_provider="pushover",
         notification_sound="siren",
@@ -27,19 +29,27 @@ def test_loads_valid_configuration(tmp_path):
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("keywords: []\nofficial_channels: []\nnotifications:\n  provider: pushover\n", "city"),
         (
-            'city: "Київ"\nkeywords: [7]\nofficial_channels: []\n'
+            "keywords-red: []\n"
+            "keywords-yellow: []\n"
+            "official_channels: []\n"
             "notifications:\n  provider: pushover\n",
-            "keywords",
+            "city",
         ),
         (
-            'city: "Київ"\nkeywords: []\nofficial_channels: []\n'
+            'city: "Київ"\nkeywords-red: [7]\nkeywords-yellow: []\nofficial_channels: []\n'
+            "notifications:\n  provider: pushover\n",
+            "keywords-red",
+        ),
+        (
+            'city: "Київ"\nkeywords-red: []\nkeywords-yellow: []\n'
+            "official_channels: []\n"
             "notifications:\n  provider: other\n",
             "notifications.provider",
         ),
         (
-            'city: "Київ"\nkeywords: []\nofficial_channels: []\n'
+            'city: "Київ"\nkeywords-red: []\nkeywords-yellow: []\n'
+            "official_channels: []\n"
             "notifications:\n  provider: pushover\n  sound: []\n",
             "notifications.sound",
         ),

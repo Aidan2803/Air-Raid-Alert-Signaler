@@ -12,7 +12,8 @@ logger = logging.getLogger(__name__)
 
 BALLISTIC_KEYWORDS = (
     "Балі",
-    "Балісика",
+    "Бали",
+    "Балістика",
     "Балистика",
     "Баллистика",
     "Ціль",
@@ -22,6 +23,8 @@ BALLISTIC_KEYWORDS = (
 BALLISTIC_DISMISS_KEYWORDS = (
     "відбій",
 )
+
+MAX_KEYWORD_MESSAGE_LENGTH = 50
 
 
 class OfficialMessageType(str, Enum):
@@ -50,16 +53,23 @@ def should_notify_supplementary(
 ) -> bool:
     if message.message_type is not OfficialMessageType.CIVILIAN_WARNING:
         return False
+    if len(message.text) > MAX_KEYWORD_MESSAGE_LENGTH:
+        return False
 
     text = message.text.casefold()
     return any(keyword.casefold() in text for keyword in keywords)
 
 
-def classify_ballistic_message(text: str) -> str:
+def classify_ballistic_message(
+    text: str, keywords: tuple[str, ...] = BALLISTIC_KEYWORDS
+) -> str:
+    if len(text) > MAX_KEYWORD_MESSAGE_LENGTH:
+        return "none"
+
     normalized = text.casefold()
     if any(keyword.casefold() in normalized for keyword in BALLISTIC_DISMISS_KEYWORDS):
         return "dismiss"
-    if any(keyword.casefold() in normalized for keyword in BALLISTIC_KEYWORDS):
+    if any(keyword.casefold() in normalized for keyword in keywords):
         return "ballistic"
     return "none"
 

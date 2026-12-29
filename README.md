@@ -2,8 +2,9 @@
 
 A single-user service that sends supplementary Pushover notifications for
 keyword-matching messages from explicitly configured official Telegram
-civil-warning channels. It does not use an air-raid status API or maintain an
-alert state.
+civil-warning channels. It uses the alerts.in.ua API to distinguish yellow and
+red alert levels. Keyword matches in messages longer than 50 characters are
+ignored to reduce notifications from longer informational posts.
 
 ## Setup
 
@@ -17,7 +18,8 @@ alert state.
    ```
 
 3. Copy `config.example.yaml` to `config.yaml`.
-4. Copy `.env.example` to `.env` and set the Pushover and Telegram values.
+4. Copy `.env.example` to `.env` and set the Pushover, Telegram, and alerts.in.ua
+   values.
 
 ### Native local setup on Linux
 
@@ -46,9 +48,15 @@ PUSHOVER_API_TOKEN=your-pushover-application-token
 TELEGRAM_API_ID=your-api-id
 TELEGRAM_API_HASH=your-api-hash
 TELEGRAM_SESSION=telegram_session
+ALERTS_IN_UA_TOKEN=your-alerts-in-ua-token
 ```
 
 Do not commit `.env` or Telegram session files.
+
+The service polls alerts.in.ua for the configured `city`. Messages matching
+`keywords-yellow` send a `Shahed` notification only during a yellow alert.
+Messages matching `keywords-red` continue to send a `Ballistic!` notification
+during yellow, red, or no active alert.
 
 Local Python does not automatically load `.env`. Export it before running
 commands:
