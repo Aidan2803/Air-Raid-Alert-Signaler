@@ -2,8 +2,9 @@
 
 A single-user service that sends supplementary Pushover notifications for
 keyword-matching messages from explicitly configured official Telegram
-civil-warning channels. It does not use an air-raid status API or maintain an
-alert state.
+civil-warning channels. It uses the alerts.in.ua API to distinguish yellow and
+red alert levels. Keyword matches in messages longer than 50 characters are
+ignored to reduce notifications from longer informational posts.
 
 ## Setup
 
@@ -17,7 +18,8 @@ alert state.
    ```
 
 3. Copy `config.example.yaml` to `config.yaml`.
-4. Copy `.env.example` to `.env` and set the Pushover and Telegram values.
+4. Copy `.env.example` to `.env` and set the Pushover, Telegram, and alerts.in.ua
+   values.
 
 ### Native local setup on Linux
 
@@ -46,9 +48,15 @@ PUSHOVER_API_TOKEN=your-pushover-application-token
 TELEGRAM_API_ID=your-api-id
 TELEGRAM_API_HASH=your-api-hash
 TELEGRAM_SESSION=telegram_session
+ALERTS_IN_UA_TOKEN=your-alerts-in-ua-token
 ```
 
 Do not commit `.env` or Telegram session files.
+
+The service polls alerts.in.ua for the configured `city`. Messages matching
+`keywords-yellow` send a `Shahed` notification only during a yellow alert.
+Messages matching `keywords-red` continue to send a `Ballistic!` notification
+during yellow, red, or no active alert.
 
 Local Python does not automatically load `.env`. Export it before running
 commands:
@@ -63,6 +71,19 @@ Send a Pushover notification independently of Telegram:
 
 ```sh
 python -m main --config config.yaml test-notification
+```
+
+Check the current alerts.in.ua level for the configured `city` without waiting
+for a real alert or posting a Telegram message:
+
+```sh
+python -m main --config config.yaml test-alert-api
+```
+
+The result is `none`, `yellow`, or `red`. The Docker equivalent is:
+
+```sh
+docker compose run --rm air-alerts air-alerts --config /app/config.yaml test-alert-api
 ```
 
 Create an authorized Telethon session for the Telegram account permitted to
@@ -180,6 +201,27 @@ requiring credentials. Add channels to `config.yaml` and restart the process
 when ready. Supplementary notifications are sent only when a configured keyword
 appears in an official message's text; matching is Unicode case-insensitive and
 literal.
+
+To force a local test level without waiting for a real alert:
+
+```sh
+python -m main --config config.yaml test-alert-api --alert-level yellow
+python -m main --config config.yaml test-alert-api --alert-level red
+python -m main --config config.yaml test-alert-api --alert-level none
+```
+
+For a live Telegram/Pushover shakeout, set `ALERTS_IN_UA_TEST_LEVEL=yellow` or
+`red` in `.env`, rebuild/restart the container, post a Telegram test message,
+then remove the override and restart again:
+
+```dotenv
+ALERTS_IN_UA_TEST_LEVEL=yellow
+```
+
+```sh
+docker compose up -d --force-recreate air-alerts
+docker compose logs -f air-alerts
+```
 
 ## Scope and limitations
 

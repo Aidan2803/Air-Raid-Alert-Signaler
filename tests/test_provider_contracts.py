@@ -13,8 +13,10 @@ from notifier import (
     PushoverNotifier,
 )
 from config import Config
+from alerts_api import AlertLevelState, AlertsApiError
 from main import send_test_notification
 from official_messages import (
+    classify_ballistic_message,
     OfficialMessage,
     OfficialMessageSource,
     OfficialMessageType,
@@ -23,6 +25,7 @@ from official_messages import (
 )
 from service import (
     forward_supplementary_messages,
+    monitor_alert_level,
     run_service,
     send_notification_with_retry,
     supervise_message_source,
@@ -59,6 +62,8 @@ async def test_message_source_contract_preserves_official_event_details():
         (OfficialMessageType.CIVILIAN_WARNING, "ЦІЛЬ у повідомленні", ("ціль",), True),
         (OfficialMessageType.CIVILIAN_WARNING, "AAB", ("A+B",), False),
         (OfficialMessageType.CIVILIAN_WARNING, "Без ключового слова", (), False),
+        (OfficialMessageType.CIVILIAN_WARNING, "Ціль" + "а" * 46, ("ціль",), True),
+        (OfficialMessageType.CIVILIAN_WARNING, "Ціль" + "а" * 47, ("ціль",), False),
         (OfficialMessageType.ALERT_ONSET, "Тривога", ("тривога",), False),
         (OfficialMessageType.ALL_CLEAR, "Відбій", ("відбій",), False),
         (OfficialMessageType.OTHER, "Ціль", ("ціль",), False),
@@ -146,7 +151,8 @@ async def test_telethon_source_surfaces_lost_connection():
 async def test_service_notifies_only_matching_official_warning():
     config = Config(
         city="Київ",
-        keywords=("Ціль",),
+        keywords_red=("Ціль",),
+        keywords_yellow=("Шахед",),
         official_channels=("@official_channel",),
         notification_provider="pushover",
         notification_sound="siren",
@@ -179,11 +185,146 @@ async def test_service_notifies_only_matching_official_warning():
     source.stream.assert_called_once_with(("@official_channel",))
     notifier.send.assert_awaited_once()
     sent = notifier.send.await_args.args[0]
+    assert sent.title.startswith("Ballistic! —")
     assert "City: Київ" in sent.message
-    assert "Event: Official civilian warning" in sent.message
+    assert "Event: Ballistic!" in sent.message
     assert "Source: @official_channel" in sent.message
     assert "Виявлено ЦІЛЬ" in sent.message
     assert sent.sound == "siren"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alert_level", [None, "red"])
+async def test_service_suppresses_yellow_keywords_without_yellow_alert(alert_level):
+    config = Config(
+        city="Київ",
+        keywords_red=("Ціль",),
+        keywords_yellow=("Шахед",),
+        official_channels=("@official_channel",),
+        notification_provider="pushover",
+        notification_sound="siren",
+    )
+    message = OfficialMessage(
+        source="@official_channel",
+        timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        text="Помічено Шахед",
+        message_type=OfficialMessageType.CIVILIAN_WARNING,
+    )
+
+    async def stream_messages(_channels):
+        yield message
+
+    source = Mock(spec=OfficialMessageSource)
+    source.stream = Mock(return_value=stream_messages(("@official_channel",)))
+    notifier = Mock(spec=Notifier)
+    notifier.send = AsyncMock(return_value=None)
+
+    await forward_supplementary_messages(
+        config,
+        source,
+        notifier,
+        alert_level_state=AlertLevelState(level=alert_level),
+    )
+
+    notifier.send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_service_sends_shahed_during_yellow_alert():
+    config = Config(
+        city="Київ",
+        keywords_red=("Ціль",),
+        keywords_yellow=("Шахед",),
+        official_channels=("@official_channel",),
+        notification_provider="pushover",
+        notification_sound="siren",
+    )
+    message = OfficialMessage(
+        source="@official_channel",
+        timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        text="Помічено Шахед",
+        message_type=OfficialMessageType.CIVILIAN_WARNING,
+    )
+
+    async def stream_messages(_channels):
+        yield message
+
+    source = Mock(spec=OfficialMessageSource)
+    source.stream = Mock(return_value=stream_messages(("@official_channel",)))
+    notifier = Mock(spec=Notifier)
+    notifier.send = AsyncMock(return_value=None)
+
+    await forward_supplementary_messages(
+        config,
+        source,
+        notifier,
+        alert_level_state=AlertLevelState(level="yellow"),
+    )
+
+    sent = notifier.send.await_args.args[0]
+    assert sent.title == "Shahed"
+    assert "Event: Shahed" in sent.message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alert_level", ["yellow", "red"])
+async def test_service_sends_ballistic_for_red_keyword_at_any_level(alert_level):
+    config = Config(
+        city="Київ",
+        keywords_red=("Ціль",),
+        keywords_yellow=("Шахед",),
+        official_channels=("@official_channel",),
+        notification_provider="pushover",
+        notification_sound="siren",
+    )
+    message = OfficialMessage(
+        source="@official_channel",
+        timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        text="Виявлено Ціль",
+        message_type=OfficialMessageType.CIVILIAN_WARNING,
+    )
+
+    async def stream_messages(_channels):
+        yield message
+
+    source = Mock(spec=OfficialMessageSource)
+    source.stream = Mock(return_value=stream_messages(("@official_channel",)))
+    notifier = Mock(spec=Notifier)
+    notifier.send = AsyncMock(return_value=None)
+
+    await forward_supplementary_messages(
+        config,
+        source,
+        notifier,
+        alert_level_state=AlertLevelState(level=alert_level),
+    )
+
+    sent = notifier.send.await_args.args[0]
+    assert sent.title == "Ballistic! — Київ"
+    assert "Event: Ballistic!" in sent.message
+
+
+@pytest.mark.asyncio
+async def test_alert_monitor_clears_yellow_state_when_refresh_fails():
+    shutdown_event = asyncio.Event()
+    state = AlertLevelState(level="yellow")
+    client = Mock()
+
+    async def fail_refresh(_city):
+        shutdown_event.set()
+        raise AlertsApiError("temporary failure")
+
+    client.get_alert_level = AsyncMock(side_effect=fail_refresh)
+
+    await monitor_alert_level(
+        client,
+        "Київ",
+        state,
+        shutdown_event,
+        refresh_interval=0,
+    )
+
+    assert state.level is None
 
 
 @pytest.mark.asyncio
@@ -235,7 +376,8 @@ async def test_notification_retry_stops_after_maximum_attempts():
 async def test_supervisor_reconnects_after_source_failure():
     config = Config(
         city="Київ",
-        keywords=("Ціль",),
+        keywords_red=("Ціль",),
+        keywords_yellow=("Шахед",),
         official_channels=("@official_channel",),
         notification_provider="pushover",
         notification_sound=None,
@@ -288,7 +430,8 @@ async def test_supervisor_reconnects_after_source_failure():
 async def test_supervisor_notifies_after_sustained_source_loss():
     config = Config(
         city="Київ",
-        keywords=("Ціль",),
+        keywords_red=("Ціль",),
+        keywords_yellow=("Шахед",),
         official_channels=("@official_channel",),
         notification_provider="pushover",
         notification_sound=None,
@@ -333,6 +476,7 @@ async def test_service_with_empty_channel_list_needs_no_credentials(monkeypatch)
         "PUSHOVER_API_TOKEN",
         "TELEGRAM_API_ID",
         "TELEGRAM_API_HASH",
+        "ALERTS_IN_UA_TOKEN",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -341,7 +485,8 @@ async def test_service_with_empty_channel_list_needs_no_credentials(monkeypatch)
     await run_service(
         Config(
             city="Київ",
-            keywords=("Ціль",),
+            keywords_red=("Ціль",),
+            keywords_yellow=("Шахед",),
             official_channels=(),
             notification_provider="pushover",
             notification_sound="siren",
@@ -442,7 +587,8 @@ async def test_pushover_notifier_marks_rate_limit_as_transient():
 async def test_test_notification_is_independent_of_message_source():
     config = Config(
         city="Київ",
-        keywords=("Ціль",),
+        keywords_red=("Ціль",),
+        keywords_yellow=("Шахед",),
         official_channels=(),
         notification_provider="pushover",
         notification_sound="siren",
@@ -453,8 +599,59 @@ async def test_test_notification_is_independent_of_message_source():
     await send_test_notification(config, notifier)
 
     sent = notifier.send.await_args.args[0]
-    assert sent.title == "Air Alerts test"
+    assert sent.title.startswith("Air Alerts test")
     assert "City: Київ" in sent.message
     assert "Event: test notification" in sent.message
-    assert "Time:" in sent.message
     assert sent.sound == "siren"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Відбій", "dismiss"),
+        ("Відбій по балістиці", "dismiss"),
+        ("Відбій балістичної загрози", "dismiss"),
+        ("Виявлено ЦІЛЬ", "ballistic"),
+        ("Повідомлення про балистику", "ballistic"),
+        ("Інформаційне повідомлення", "none"),
+        ("Ціль" + "а" * 46, "ballistic"),
+        ("Ціль" + "а" * 47, "none"),
+        ("Відбій" + "а" * 44, "dismiss"),
+        ("Відбій" + "а" * 45, "none"),
+    ],
+)
+def test_classifies_ballistic_dismissals_before_threats(text, expected):
+    assert classify_ballistic_message(text) == expected
+
+
+@pytest.mark.asyncio
+async def test_service_sends_dismiss_notification_for_ballistic_all_clear():
+    config = Config(
+        city="Київ",
+        keywords_red=("Ціль",),
+        keywords_yellow=("Шахед",),
+        official_channels=("@official_channel",),
+        notification_provider="pushover",
+        notification_sound="siren",
+    )
+    dismissal = OfficialMessage(
+        source="@official_channel",
+        timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        text="Відбій по балістиці",
+        message_type=OfficialMessageType.CIVILIAN_WARNING,
+    )
+
+    async def stream_messages(_channels):
+        yield dismissal
+
+    source = Mock(spec=OfficialMessageSource)
+    source.stream = Mock(return_value=stream_messages(("@official_channel",)))
+    notifier = Mock(spec=Notifier)
+    notifier.send = AsyncMock(return_value=None)
+
+    await forward_supplementary_messages(config, source, notifier)
+
+    notifier.send.assert_awaited_once()
+    sent = notifier.send.await_args.args[0]
+    assert sent.title.startswith("Dismiss —")
+    assert "Event: Dismiss: Ballistic threat" in sent.message

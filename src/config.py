@@ -8,7 +8,8 @@ import yaml
 @dataclass(frozen=True)
 class Config:
     city: str
-    keywords: tuple[str, ...]
+    keywords_red: tuple[str, ...]
+    keywords_yellow: tuple[str, ...]
     official_channels: tuple[str, ...]
     notification_provider: str
     notification_sound: str | None
@@ -33,7 +34,8 @@ def load_config(path: str | Path) -> Config:
     if not isinstance(city, str) or not city.strip():
         raise ValueError("city must be a non-empty string")
 
-    keywords = _string_list(data.get("keywords"), "keywords")
+    keywords_red = _string_list(data.get("keywords-red"), "keywords-red")
+    keywords_yellow = _string_list(data.get("keywords-yellow"), "keywords-yellow")
     official_channels = _string_list(data.get("official_channels"), "official_channels")
 
     notifications = data.get("notifications")
@@ -50,7 +52,8 @@ def load_config(path: str | Path) -> Config:
 
     return Config(
         city=city,
-        keywords=keywords,
+        keywords_red=keywords_red,
+        keywords_yellow=keywords_yellow,
         official_channels=official_channels,
         notification_provider=provider,
         notification_sound=sound,

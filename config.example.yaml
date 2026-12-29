@@ -1,6 +1,15 @@
 city: "Київ"
-keywords:
+keywords-red:
+  - "Балі"
+  - "Бали"
+  - "Балістика"
+  - "Балистика"
+  - "Баллистика"
   - "Ціль"
+  - "Цель"
+keywords-yellow:
+  - "Шахед"
+  - "Shahed"
 official_channels: []
 notifications:
   provider: pushover
