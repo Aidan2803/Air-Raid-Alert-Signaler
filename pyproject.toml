@@ -22,7 +22,15 @@ air-alerts = "main:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-py-modules = ["alerts_api", "config", "main", "notifier", "official_messages", "service"]
+py-modules = [
+    "alerts_api",
+    "config",
+    "main",
+    "monitoring_state",
+    "notifier",
+    "official_messages",
+    "service",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

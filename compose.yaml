@@ -6,6 +6,11 @@ services:
       - .env
     environment:
       TELEGRAM_SESSION: /data/telegram_session
+      MONITORING_STATE_FILE: /var/lib/air-alerts/monitoring_state.json
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       - ./telegram-session:/data
+      - monitoring-state:/var/lib/air-alerts
+
+volumes:
+  monitoring-state:

@@ -2,6 +2,7 @@
 config.yaml
 *.session
 telegram-session/
+monitoring_state.json
 __pycache__/
 .pytest_cache/
 .venv/

@@ -5,6 +5,7 @@ import os
 from collections import OrderedDict
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import datetime, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -23,6 +24,7 @@ from notifier import (
     PushoverNotifier,
     PushoverTransientError,
 )
+from monitoring_state import MonitoringState
 from official_messages import (
     OfficialMessage,
     OfficialMessageSource,
@@ -91,11 +93,15 @@ async def send_notification_with_retry(
     notifier: Notifier,
     notification: Notification,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-) -> None:
+    delivery_allowed: Callable[[], bool] | None = None,
+) -> bool:
     for attempt in range(MAX_NOTIFICATION_ATTEMPTS):
+        if delivery_allowed is not None and not delivery_allowed():
+            logger.info("Notification retry suppressed by runtime state")
+            return False
         try:
             await notifier.send(notification)
-            return
+            return True
         except (PushoverTransientError, aiohttp.ClientError, asyncio.TimeoutError) as error:
             if attempt + 1 == MAX_NOTIFICATION_ATTEMPTS:
                 raise
@@ -108,6 +114,7 @@ async def send_notification_with_retry(
                 type(error).__name__,
             )
             await sleep(delay)
+    return False
 
 
 async def _next_message_or_shutdown(
@@ -140,6 +147,7 @@ async def forward_supplementary_messages(
     shutdown_event: asyncio.Event | None = None,
     recent_messages: _RecentMessages | None = None,
     alert_level_state: AlertLevelState | None = None,
+    monitoring_state: MonitoringState | None = None,
 ) -> None:
     stream = source.stream(config.official_channels)
     if recent_messages is None:
@@ -155,6 +163,17 @@ async def forward_supplementary_messages(
                 return
             if message is None:
                 return
+            if not recent_messages.add_if_new(message):
+                continue
+            if (
+                monitoring_state is not None
+                and not monitoring_state.notifications_enabled
+            ):
+                logger.info(
+                    "Notification suppressed because monitoring is %s",
+                    monitoring_state.effective_state.value,
+                )
+                continue
             classification = classify_ballistic_message(
                 message.text, config.keywords_red
             )
@@ -166,9 +185,6 @@ async def forward_supplementary_messages(
             ):
                 classification = "shahed"
             if classification == "none":
-                continue
-
-            if not recent_messages.add_if_new(message):
                 continue
 
             timestamp = message.timestamp.astimezone(ZoneInfo("Europe/Kyiv"))
@@ -197,8 +213,20 @@ async def forward_supplementary_messages(
                 sound=config.notification_sound,
             )
             try:
-                await send_notification_with_retry(notifier, notification)
-                logger.info("Pushover notification sent for message from %s", message.source)
+                sent = await send_notification_with_retry(
+                    notifier,
+                    notification,
+                    delivery_allowed=(
+                        lambda: monitoring_state.notifications_enabled
+                        if monitoring_state is not None
+                        else True
+                    ),
+                )
+                if sent:
+                    logger.info(
+                        "Pushover notification sent for message from %s",
+                        message.source,
+                    )
             except (PushoverError, aiohttp.ClientError, asyncio.TimeoutError) as error:
                 logger.error("Pushover delivery failed: %s", error)
     finally:
@@ -235,6 +263,7 @@ async def supervise_message_source(
     shutdown_event: asyncio.Event,
     outage_threshold: float = OUTAGE_NOTIFICATION_THRESHOLD_SECONDS,
     alert_level_state: AlertLevelState | None = None,
+    monitoring_state: MonitoringState | None = None,
 ) -> None:
     loop = asyncio.get_running_loop()
     recent_messages = _RecentMessages()
@@ -258,6 +287,7 @@ async def supervise_message_source(
                 shutdown_event,
                 recent_messages,
                 alert_level_state,
+                monitoring_state,
             )
             if shutdown_event.is_set():
                 return
@@ -273,10 +303,31 @@ async def supervise_message_source(
                 and not outage_notification_attempted
             ):
                 outage_notification_attempted = True
-                try:
-                    await send_notification_with_retry(
-                        notifier, _outage_notification(config)
+                if (
+                    monitoring_state is not None
+                    and monitoring_state.effective_state.value == "paused"
+                ):
+                    logger.info(
+                        "Telegram outage notification suppressed because monitoring is paused"
                     )
+                    await _wait_before_reconnect(shutdown_event, reconnect_delay)
+                    reconnect_delay = min(
+                        reconnect_delay * 2, MAX_RECONNECT_DELAY_SECONDS
+                    )
+                    continue
+                try:
+                    sent = await send_notification_with_retry(
+                        notifier,
+                        _outage_notification(config),
+                        delivery_allowed=(
+                            lambda: monitoring_state is None
+                            or monitoring_state.effective_state.value != "paused"
+                        ),
+                    )
+                    if not sent:
+                        logger.info(
+                            "Telegram outage notification suppressed by runtime state"
+                        )
                 except (
                     PushoverError,
                     aiohttp.ClientError,
@@ -335,6 +386,11 @@ async def run_service(
         alerts_token = _required_environment_variable("ALERTS_IN_UA_TOKEN")
 
     timeout = aiohttp.ClientTimeout(total=15)
+    state_path = Path(
+        os.environ.get("MONITORING_STATE_FILE", "monitoring_state.json").strip()
+        or "monitoring_state.json"
+    )
+    monitoring_state = MonitoringState(state_path)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         notifier = PushoverNotifier(session, user_key, api_token)
         alerts_client = AlertsInUaClient(session, alerts_token, test_level)
@@ -360,6 +416,7 @@ async def run_service(
                 notifier,
                 shutdown_event,
                 alert_level_state=alert_level_state,
+                monitoring_state=monitoring_state,
             )
         finally:
             alert_task.cancel()

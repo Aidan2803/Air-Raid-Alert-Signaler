@@ -49,9 +49,25 @@ TELEGRAM_API_ID=your-api-id
 TELEGRAM_API_HASH=your-api-hash
 TELEGRAM_SESSION=telegram_session
 ALERTS_IN_UA_TOKEN=your-alerts-in-ua-token
+MONITORING_STATE_FILE=monitoring_state.json
 ```
 
 Do not commit `.env` or Telegram session files.
+
+Runtime notification control is stored separately from static configuration in
+`MONITORING_STATE_FILE`. It defaults to active, supports an indefinite pause or
+a temporary mute, and automatically becomes active again after a mute expires.
+Mute deadlines are stored as timezone-aware UTC timestamps.
+State is saved atomically as JSON. The local default is
+`monitoring_state.json` in the working directory; the process should own its
+parent directory. The file is written with mode `0600` where POSIX permissions
+are supported. Missing or invalid state logs a warning and falls back to active
+rather than preventing startup.
+The Telegram source keeps receiving and deduplicating messages in every mode;
+suppressed messages are not replayed after resume. During an indefinite pause,
+both supplementary and Telegram outage notifications are suppressed. Temporary
+mute suppresses supplementary pushes but still permits source outage
+notifications.
 
 The service polls alerts.in.ua for the configured `city`. Messages matching
 `keywords-yellow` send a `Shahed` notification only during a yellow alert.
@@ -131,6 +147,12 @@ Docker's Python 3.12 image means the host does not need Python 3.12.
 
    The container runs as UID/GID 10001, so this directory must remain writable
    by that user.
+
+Compose also creates a dedicated `monitoring-state` named volume mounted at
+`/var/lib/air-alerts`. The container persists notification state at
+`/var/lib/air-alerts/monitoring_state.json`, separate from `config.yaml` and
+the Telegram session. The volume directory is owned by UID/GID 10001 with mode
+`0700`; do not mount the state file read-only.
 
 3. Test Pushover without starting the listener:
 

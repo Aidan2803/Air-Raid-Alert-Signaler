@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
@@ -15,6 +15,7 @@ from notifier import (
 from config import Config
 from alerts_api import AlertLevelState, AlertsApiError
 from main import send_test_notification
+from monitoring_state import MonitoringState
 from official_messages import (
     classify_ballistic_message,
     OfficialMessage,
@@ -305,6 +306,87 @@ async def test_service_sends_ballistic_for_red_keyword_at_any_level(alert_level)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["paused", "muted"])
+async def test_service_suppresses_notifications_when_monitoring_is_not_active(mode):
+    config = Config(
+        city="Київ",
+        keywords_red=("Ціль",),
+        keywords_yellow=("Шахед",),
+        official_channels=("@official_channel",),
+        notification_provider="pushover",
+        notification_sound="siren",
+    )
+    message = OfficialMessage(
+        source="@official_channel",
+        timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        text="Виявлено Ціль",
+        message_type=OfficialMessageType.CIVILIAN_WARNING,
+    )
+
+    async def stream_messages(_channels):
+        yield message
+
+    source = Mock(spec=OfficialMessageSource)
+    source.stream = Mock(return_value=stream_messages(("@official_channel",)))
+    notifier = Mock(spec=Notifier)
+    notifier.send = AsyncMock(return_value=None)
+    monitoring_state = MonitoringState()
+    if mode == "paused":
+        monitoring_state.pause()
+    else:
+        monitoring_state.mute(timedelta(minutes=10))
+
+    await forward_supplementary_messages(
+        config,
+        source,
+        notifier,
+        monitoring_state=monitoring_state,
+    )
+
+    notifier.send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_service_deduplicates_messages_received_while_paused():
+    config = Config(
+        city="Київ",
+        keywords_red=("Ціль",),
+        keywords_yellow=("Шахед",),
+        official_channels=("@official_channel",),
+        notification_provider="pushover",
+        notification_sound="siren",
+    )
+    message = OfficialMessage(
+        source="@official_channel",
+        timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        text="Виявлено Ціль",
+        message_type=OfficialMessageType.CIVILIAN_WARNING,
+        message_id=42,
+    )
+    monitoring_state = MonitoringState()
+    monitoring_state.pause()
+
+    async def stream_messages(_channels):
+        yield message
+        monitoring_state.resume()
+        yield message
+
+    source = Mock(spec=OfficialMessageSource)
+    source.stream = Mock(return_value=stream_messages(("@official_channel",)))
+    notifier = Mock(spec=Notifier)
+    notifier.send = AsyncMock(return_value=None)
+
+    await forward_supplementary_messages(
+        config,
+        source,
+        notifier,
+        monitoring_state=monitoring_state,
+    )
+
+    notifier.send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_alert_monitor_clears_yellow_state_when_refresh_fails():
     shutdown_event = asyncio.Event()
     state = AlertLevelState(level="yellow")
@@ -350,6 +432,26 @@ async def test_notification_retries_transient_failures_with_bounded_backoff():
 
     assert notifier.send.await_count == 3
     assert delays == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_notification_retry_rechecks_runtime_state():
+    notifier = Mock(spec=Notifier)
+    notifier.send = AsyncMock(side_effect=PushoverTransientError("temporary"))
+    monitoring_state = MonitoringState()
+
+    async def pause_during_backoff(_delay):
+        monitoring_state.pause()
+
+    sent = await send_notification_with_retry(
+        notifier,
+        Notification("Test", "Hello"),
+        sleep=pause_during_backoff,
+        delivery_allowed=lambda: monitoring_state.notifications_enabled,
+    )
+
+    assert sent is False
+    notifier.send.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -467,6 +569,92 @@ async def test_supervisor_notifies_after_sustained_source_loss():
     )
 
     notifier.send.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_supervisor_sends_outage_notification_during_temporary_mute():
+    config = Config(
+        city="Київ",
+        keywords_red=("Ціль",),
+        keywords_yellow=("Шахед",),
+        official_channels=("@official_channel",),
+        notification_provider="pushover",
+        notification_sound=None,
+    )
+    shutdown_event = asyncio.Event()
+    notifier = Mock(spec=Notifier)
+
+    async def notify_and_stop(notification):
+        assert notification.title.startswith("Telegram connection lost")
+        shutdown_event.set()
+
+    notifier.send = AsyncMock(side_effect=notify_and_stop)
+    monitoring_state = MonitoringState()
+    monitoring_state.mute(timedelta(minutes=10))
+
+    class DisconnectedSource:
+        def stream(self, _channels):
+            async def messages():
+                raise ConnectionError("temporary disconnect")
+                yield
+
+            return messages()
+
+    await supervise_message_source(
+        config,
+        lambda _on_connected: DisconnectedSource(),
+        notifier,
+        shutdown_event,
+        outage_threshold=0,
+        monitoring_state=monitoring_state,
+    )
+
+    notifier.send.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_supervisor_suppresses_outage_notification_while_paused():
+    config = Config(
+        city="Київ",
+        keywords_red=("Ціль",),
+        keywords_yellow=("Шахед",),
+        official_channels=("@official_channel",),
+        notification_provider="pushover",
+        notification_sound=None,
+    )
+    shutdown_event = asyncio.Event()
+    notifier = Mock(spec=Notifier)
+    notifier.send = AsyncMock(return_value=None)
+    monitoring_state = MonitoringState()
+    monitoring_state.pause()
+    attempts = 0
+
+    class DisconnectedSource:
+        def stream(self, _channels):
+            nonlocal attempts
+
+            async def messages():
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise ConnectionError("temporary disconnect")
+                shutdown_event.set()
+                if False:
+                    yield
+
+            return messages()
+
+    await supervise_message_source(
+        config,
+        lambda _on_connected: DisconnectedSource(),
+        notifier,
+        shutdown_event,
+        outage_threshold=0,
+        monitoring_state=monitoring_state,
+    )
+
+    assert attempts == 2
+    notifier.send.assert_not_awaited()
 
 
 @pytest.mark.asyncio
