@@ -319,6 +319,7 @@ async def monitor_alert_level(
 async def run_service(
     config: Config,
     shutdown_event: asyncio.Event,
+    test_level: str | None = None,
 ) -> None:
     if not config.official_channels:
         logger.warning(
@@ -329,12 +330,14 @@ async def run_service(
 
     user_key = _required_environment_variable("PUSHOVER_USER_KEY")
     api_token = _required_environment_variable("PUSHOVER_API_TOKEN")
-    alerts_token = _required_environment_variable("ALERTS_IN_UA_TOKEN")
+    alerts_token = os.environ.get("ALERTS_IN_UA_TOKEN", "").strip()
+    if test_level is None:
+        alerts_token = _required_environment_variable("ALERTS_IN_UA_TOKEN")
 
     timeout = aiohttp.ClientTimeout(total=15)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         notifier = PushoverNotifier(session, user_key, api_token)
-        alerts_client = AlertsInUaClient(session, alerts_token)
+        alerts_client = AlertsInUaClient(session, alerts_token, test_level)
         alert_level_state = AlertLevelState()
         try:
             await refresh_alert_level(alerts_client, config.city, alert_level_state)

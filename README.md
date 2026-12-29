@@ -73,6 +73,19 @@ Send a Pushover notification independently of Telegram:
 python -m main --config config.yaml test-notification
 ```
 
+Check the current alerts.in.ua level for the configured `city` without waiting
+for a real alert or posting a Telegram message:
+
+```sh
+python -m main --config config.yaml test-alert-api
+```
+
+The result is `none`, `yellow`, or `red`. The Docker equivalent is:
+
+```sh
+docker compose run --rm air-alerts air-alerts --config /app/config.yaml test-alert-api
+```
+
 Create an authorized Telethon session for the Telegram account permitted to
 read the configured channels:
 
@@ -188,6 +201,27 @@ requiring credentials. Add channels to `config.yaml` and restart the process
 when ready. Supplementary notifications are sent only when a configured keyword
 appears in an official message's text; matching is Unicode case-insensitive and
 literal.
+
+To force a local test level without waiting for a real alert:
+
+```sh
+python -m main --config config.yaml test-alert-api --alert-level yellow
+python -m main --config config.yaml test-alert-api --alert-level red
+python -m main --config config.yaml test-alert-api --alert-level none
+```
+
+For a live Telegram/Pushover shakeout, set `ALERTS_IN_UA_TEST_LEVEL=yellow` or
+`red` in `.env`, rebuild/restart the container, post a Telegram test message,
+then remove the override and restart again:
+
+```dotenv
+ALERTS_IN_UA_TEST_LEVEL=yellow
+```
+
+```sh
+docker compose up -d --force-recreate air-alerts
+docker compose logs -f air-alerts
+```
 
 ## Scope and limitations
 

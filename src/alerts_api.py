@@ -26,11 +26,22 @@ class AlertLevelState:
 
 
 class AlertsInUaClient:
-    def __init__(self, session: aiohttp.ClientSession, token: str) -> None:
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        token: str,
+        test_level: AlertLevel | Literal["none"] | None = None,
+    ) -> None:
+        if test_level not in (None, "none", "yellow", "red"):
+            raise ValueError("test_level must be one of: none, yellow, red")
         self._session = session
         self._token = token
+        self._test_level = test_level
 
     async def get_alert_level(self, city: str) -> AlertLevel | None:
+        if self._test_level is not None:
+            return None if self._test_level == "none" else self._test_level
+
         async with self._session.get(
             ALERTS_ACTIVE_URL,
             headers={"Authorization": f"Bearer {self._token}"},

@@ -73,3 +73,16 @@ async def test_get_alert_level_rejects_invalid_response():
 
     with pytest.raises(AlertsApiError, match="alerts list"):
         await AlertsInUaClient(session, "secret").get_alert_level("Київ")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("test_level", "expected"),
+    [("yellow", "yellow"), ("red", "red"), ("none", None)],
+)
+async def test_get_alert_level_supports_local_test_override(test_level, expected):
+    level = await AlertsInUaClient(
+        Mock(), "", test_level=test_level
+    ).get_alert_level("Київ")
+
+    assert level == expected
