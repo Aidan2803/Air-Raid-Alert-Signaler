@@ -17,6 +17,7 @@ from alerts_api import (
     refresh_alert_level,
 )
 from config import Config
+from control_bot import load_control_bot_config, poll_control_bot
 from notifier import (
     Notification,
     Notifier,
@@ -372,11 +373,33 @@ async def run_service(
     shutdown_event: asyncio.Event,
     test_level: str | None = None,
 ) -> None:
+    state_path = Path(
+        os.environ.get("MONITORING_STATE_FILE", "monitoring_state.json").strip()
+        or "monitoring_state.json"
+    )
+    monitoring_state = MonitoringState(state_path)
+
+    bot_task: asyncio.Task[None] | None = None
+    try:
+        bot_config = load_control_bot_config()
+        bot_task = asyncio.create_task(
+            poll_control_bot(bot_config, monitoring_state, shutdown_event),
+            name="telegram-control-bot",
+        )
+    except ValueError as error:
+        logger.warning("Telegram control bot disabled: %s", error)
+
     if not config.official_channels:
         logger.warning(
             "No official Telegram channels configured; no warnings will be received"
         )
-        await shutdown_event.wait()
+        try:
+            await shutdown_event.wait()
+        finally:
+            if bot_task is not None:
+                bot_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await bot_task
         return
 
     user_key = _required_environment_variable("PUSHOVER_USER_KEY")
@@ -386,11 +409,6 @@ async def run_service(
         alerts_token = _required_environment_variable("ALERTS_IN_UA_TOKEN")
 
     timeout = aiohttp.ClientTimeout(total=15)
-    state_path = Path(
-        os.environ.get("MONITORING_STATE_FILE", "monitoring_state.json").strip()
-        or "monitoring_state.json"
-    )
-    monitoring_state = MonitoringState(state_path)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         notifier = PushoverNotifier(session, user_key, api_token)
         alerts_client = AlertsInUaClient(session, alerts_token, test_level)
@@ -407,7 +425,8 @@ async def run_service(
                 alert_level_state,
                 shutdown_event,
                 refresh_immediately=False,
-            )
+            ),
+            name="alerts-api-monitor",
         )
         try:
             await supervise_message_source(
@@ -422,3 +441,7 @@ async def run_service(
             alert_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await alert_task
+            if bot_task is not None:
+                bot_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await bot_task

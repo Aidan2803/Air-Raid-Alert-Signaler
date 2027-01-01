@@ -122,6 +122,24 @@ python -m main --config config.yaml
 Stop it with `Ctrl+C`. An empty `official_channels` list makes the process wait
 without connecting to Telegram or requiring Telegram credentials.
 
+For Telegram control-bot commands, set `TELEGRAM_BOT_TOKEN` and
+`TELEGRAM_ALLOWED_USER_ID` in `.env`. The bot uses Telegram long polling, so no
+public inbound port is required. Only the configured user in a private chat is
+authorized:
+
+```text
+/status
+/pause
+/resume
+/mute
+/mute 30m
+/mute 2h
+```
+
+`/status` reports the active, paused, or muted monitoring state. `/mute` defaults
+to 30 minutes; `30m` and `2h` set a temporary mute. The Telegram bot and
+notification listener share the persisted monitoring state.
+
 ### Docker Compose local deployment
 
 Docker Compose is suitable for a persistent local deployment or a Linux VPS.

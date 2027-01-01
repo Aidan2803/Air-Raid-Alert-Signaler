@@ -25,6 +25,7 @@ package-dir = {"" = "src"}
 py-modules = [
     "alerts_api",
     "config",
+    "control_bot",
     "main",
     "monitoring_state",
     "notifier",
